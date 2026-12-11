@@ -101,6 +101,7 @@ def meta(request: Request):
         "users": users,
         "me": current_user(request, users),
         "first_play": stats.first_play(),
+        "channels": db.query("SELECT COUNT(DISTINCT series_id) AS n FROM items WHERE type = 'Video'")[0]["n"],
         "collector": {
             "enabled": settings.collector_enabled,
             "last_poll": c.state.last_poll if c else None,
@@ -189,6 +190,11 @@ def channel_list():
         return [c for c in channels.listing(db.connect()) if c["videos"]]
 
 
+@app.get("/api/channel-overview")
+def channel_overview(start: Optional[int] = None, end: Optional[int] = None, user: Optional[str] = None):
+    return views.channel_overview(scope(start, end, user))
+
+
 class ChannelChange(BaseModel):
     name: Optional[str] = None
     into: Optional[str] = None
@@ -211,6 +217,12 @@ def channel_rename(channel_id: str, body: ChannelChange):
 def channel_merge(channel_id: str, body: ChannelChange):
     """Fold this channel into body.into."""
     return _channel_change(channels.merge, channel_id, body.into or "")
+
+
+@app.post("/api/channels/{channel_id}/not-same")
+def channel_not_same(channel_id: str, body: ChannelChange):
+    """Never suggest this channel and body.into as the same channel again."""
+    return _channel_change(channels.not_same, channel_id, body.into or "")
 
 
 @app.get("/api/progress")

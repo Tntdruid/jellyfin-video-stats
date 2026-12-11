@@ -14,6 +14,7 @@
     </div>
     <nav class="seg" id="nav">
       <a href="#/" data-view="dashboard">Oversigt</a>
+      <a href="#/channels" data-view="channels" hidden>Kanaler</a>
       <a href="#/tech" data-view="tech">Afspilning</a>
       <a href="#/wrapped" data-view="wrapped">Wrapped</a>
       <a href="#/compare" data-view="compare">Sammenlign</a>
@@ -63,6 +64,29 @@
    </div>
 
    <div id="view-wrapped" class="view" hidden></div>
+
+   <div id="view-channels" class="view" hidden>
+    <section class="kpis" id="channels-kpis"></section>
+    <section class="card" id="channel-suggestions" hidden>
+      <div class="card-head"><h2>Måske den samme kanal?</h2><span class="hint">forslag ud fra navnene</span></div>
+      <ul id="channel-suggestion-list" class="suggestions"></ul>
+    </section>
+    <section class="card">
+      <div class="card-head">
+        <h2>Alle kanaler</h2>
+        <div class="tool-row">
+          <input id="channel-search" type="search" placeholder="Søg efter kanal …">
+          <select id="channel-sort">
+            <option value="minutes">Mest set i perioden</option>
+            <option value="last">Senest set</option>
+            <option value="videos">Flest videoer</option>
+            <option value="name">Navn</option>
+          </select>
+        </div>
+      </div>
+      <div id="channel-grid" class="channel-grid"></div>
+    </section>
+   </div>
 
    <div id="view-tech" class="view" hidden>
     <section class="kpis" id="tech-kpis"></section>

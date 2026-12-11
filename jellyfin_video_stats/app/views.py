@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import datetime
 from typing import Optional
 
+import channels
 import db
 import progress
 import stats
@@ -364,3 +365,31 @@ def export_csv(scope: Scope) -> str:
 
 def _comma(v) -> str:
     return "" if v is None else str(v).replace(".", ",")
+
+
+# --- channel overview ---------------------------------------------------------
+
+def channel_overview(scope: Scope) -> dict:
+    """Every channel with its numbers for the period (zero when nothing was watched), plus likely duplicates."""
+    with db._lock:
+        listing = [c for c in channels.listing(db.connect()) if c["videos"]]
+        suggestions = channels.suggestions(db.connect(), listing)
+    cte, params = stats._plays_cte(scope)
+    watched = {r["key"]: r for r in db.query(
+        f"""{cte} SELECT title_id AS key, COUNT(*) AS plays, SUM(watched)/60.0 AS minutes,
+                  COUNT(DISTINCT item_id) AS videos_watched, MAX(started_at) AS last
+            FROM p WHERE kind = 'video' GROUP BY title_id""", params)}
+    user_sql, user_params = stats.user_filter(scope.user)
+    ever = {r["series_id"]: r["last"] for r in db.query(
+        f"""SELECT i.series_id, MAX(p.started_at) AS last FROM plays p JOIN items i USING(item_id)
+            WHERE i.type = 'Video' {user_sql} GROUP BY i.series_id""", user_params)}
+    thumbs = {r["series_id"]: r["item_id"] for r in db.query(
+        "SELECT series_id, MAX(item_id) AS item_id FROM items WHERE type = 'Video' GROUP BY series_id")}
+    rows = []
+    for c in listing:
+        w = watched.get(c["id"], {})
+        rows.append({**c, "image_id": c["id"], "fallback_image_id": thumbs.get(c["id"]),
+                     "plays": w.get("plays", 0), "minutes": w.get("minutes") or 0,
+                     "videos_watched": w.get("videos_watched", 0), "last": ever.get(c["id"])})
+    rows.sort(key=lambda r: (-r["minutes"], r["name"].casefold()))
+    return {"channels": rows, "suggestions": suggestions}

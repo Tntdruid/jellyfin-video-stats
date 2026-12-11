@@ -2,6 +2,16 @@
 
 🇬🇧 English first, 🇩🇰 dansk nedenunder i hver version.
 
+## 0.6.0
+
+🇬🇧
+- New Channels page: every channel with its watch time in the selected period, number of videos and when it was last watched, with search (also in a channel's other names) and sorting.
+- "Maybe the same channel?" suggests channels with nearly the same name, or where one name is inside the other, and merges them with one click. "Not the same channel" is remembered, so a pair is never suggested again.
+
+🇩🇰
+- Ny side Kanaler: alle kanaler med seetid i den valgte periode, antal videoer og hvornår de sidst blev set, med søgning (også i kanalens andre navne) og sortering.
+- "Måske den samme kanal?" foreslår kanaler med næsten samme navn, eller hvor det ene navn står i det andet, og slår dem sammen med ét klik. "Ikke samme kanal" huskes, så parret aldrig foreslås igen.
+
 ## 0.5.0
 
 🇬🇧

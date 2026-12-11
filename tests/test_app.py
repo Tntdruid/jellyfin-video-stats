@@ -454,3 +454,14 @@ def test_youtube_id_is_read_from_the_folder_name():
     folder = {"Id": "f", "Type": "Folder", "Name": "Some Channel [UC" + "b" * 22 + "]"}
     v = set_channel(to_item(raw), raw, folder)
     assert v["channel_youtube_id"] == "UC" + "b" * 22 and v["series_name"] == "Some Channel"
+
+
+def test_channel_overview_suggests_and_forgets_dismissed_pairs(client):
+    a, b = _video("ts1", "CMsports"), _video("ts2", "CM4sports")
+    o = client.get("/api/channel-overview?start=0").json()
+    pair = next(s for s in o["suggestions"] if {s["keep"]["id"], s["merge"]["id"]} == {a["series_id"], b["series_id"]})
+    r = client.post(f"/api/channels/{pair['merge']['id']}/not-same", json={"into": pair["keep"]["id"]})
+    assert r.status_code == 200, r.text
+    o = client.get("/api/channel-overview?start=0").json()
+    assert not any({s["keep"]["id"], s["merge"]["id"]} == {a["series_id"], b["series_id"]} for s in o["suggestions"])
+    assert any(c["id"] == a["series_id"] for c in o["channels"])

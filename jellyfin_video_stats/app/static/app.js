@@ -484,6 +484,77 @@ async function pollImport() {
   refresh();
 }
 
+// --- channel overview -------------------------------------------------------------
+
+const ago = (t) => {
+  if (!t) return "aldrig set";
+  const days = Math.floor((Date.now() / 1000 - t) / 86400);
+  return days < 1 ? "set i dag" : days === 1 ? "set i går" : days < 60 ? `set for ${days} dage siden` : `set ${shortDate(t)}`;
+};
+
+async function loadChannels() {
+  const o = await api("channel-overview");
+  state.channelRows = o.channels;
+  const watched = o.channels.filter((c) => c.minutes > 0);
+  $("#channels-kpis").innerHTML = [
+    kpi("Kanaler", fmt(o.channels.length), note(`${fmt(watched.length)} set i perioden`)),
+    kpi("Videoer", fmt(o.channels.reduce((s, c) => s + c.videos, 0)), note("i alt i biblioteket")),
+    kpi("Seetid", hrs(watched.reduce((s, c) => s + c.minutes, 0), 0), note("videoer i perioden")),
+    watched[0] && kpi("Mest sete kanal", esc(watched[0].name), note(hrs(watched[0].minutes))),
+  ].filter(Boolean).join("");
+
+  $("#channel-suggestions").hidden = !o.suggestions.length;
+  $("#channel-suggestion-list").innerHTML = o.suggestions.map((s, i) => `
+    <li>
+      <span><a class="plain" href="${esc(channelLink(s.merge.id))}"><strong>${esc(s.merge.name)}</strong></a>
+        <span class="muted">(${fmt(s.merge.videos)})</span> → <a class="plain" href="${esc(channelLink(s.keep.id))}"><strong>${esc(s.keep.name)}</strong></a>
+        <span class="muted">(${fmt(s.keep.videos)}) · ${esc(s.reason)}</span></span>
+      <span class="tool-row">
+        <button class="btn" data-suggestion="${i}" data-action="merge">Slå sammen</button>
+        <button class="btn" data-suggestion="${i}" data-action="not-same">Ikke samme kanal</button>
+      </span>
+    </li>`).join("");
+  document.querySelectorAll("[data-suggestion]").forEach((b) => b.addEventListener("click", async () => {
+    const s = o.suggestions[Number(b.dataset.suggestion)];
+    const merge = b.dataset.action === "merge";
+    if (merge && !confirm(`Slå "${s.merge.name}" sammen med "${s.keep.name}"? Videoerne og navnet flyttes til "${s.keep.name}".`)) return;
+    b.disabled = true;
+    const r = await fetch(`api/channels/${encodeURIComponent(s.merge.id)}/${b.dataset.action}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ into: s.keep.id }),
+    });
+    if (r.ok) loadChannels(); else { b.disabled = false; alert((await r.json().catch(() => ({}))).detail || "Det lykkedes ikke"); }
+  }));
+  renderChannelGrid();
+}
+
+function renderChannelGrid() {
+  const q = $("#channel-search").value.trim().toLowerCase();
+  const by = $("#channel-sort").value;
+  const sorters = {
+    minutes: (a, b) => b.minutes - a.minutes || (b.last || 0) - (a.last || 0),
+    last: (a, b) => (b.last || 0) - (a.last || 0),
+    videos: (a, b) => b.videos - a.videos,
+    name: (a, b) => a.name.localeCompare(b.name, "da"),
+  };
+  const rows = (state.channelRows || [])
+    .filter((c) => !q || c.name.toLowerCase().includes(q) || c.aliases.some((a) => a.includes(q)))
+    .sort(sorters[by]);
+  const max = Math.max(1, ...rows.map((c) => c.minutes));
+  $("#channel-grid").innerHTML = rows.length ? rows.map((c) => `
+    <a class="channel-card${c.minutes ? "" : " quiet"}" href="${esc(channelLink(c.id))}">
+      ${cover(c.image_id, c.name, "face", c.fallback_image_id)}
+      <div class="meta">
+        <div class="name" title="${esc(c.name)}">${esc(c.name)}</div>
+        <div class="sub">${fmt(c.videos)} ${c.videos === 1 ? "video" : "videoer"}${c.minutes ? ` · ${hrs(c.minutes)} i perioden` : ""}</div>
+        <div class="sub">${ago(c.last)}${c.aliases.length ? ` · også ${esc(c.aliases.join(", "))}` : ""}</div>
+        ${c.minutes ? `<div class="bar" style="width:${(c.minutes / max) * 100}%"></div>` : ""}
+      </div>
+    </a>`).join("") : `<div class="empty">Ingen kanaler matcher "${esc(q)}"</div>`;
+}
+
+$("#channel-search").addEventListener("input", renderChannelGrid);
+$("#channel-sort").addEventListener("change", renderChannelGrid);
+
 // --- channel tools: rename and merge --------------------------------------------
 
 // Looked up from the channel list, not from the statistics, so a channel can be fixed even when nothing of it
@@ -741,7 +812,7 @@ async function loadCompare() {
 // --- routing ------------------------------------------------------------------
 
 const DETAIL_VIEWS = ["series", "movie", "person", "channel"];  // all rendered into #view-detail
-const VIEWS = ["dashboard", ...DETAIL_VIEWS, "tech", "wrapped", "compare"];
+const VIEWS = ["dashboard", ...DETAIL_VIEWS, "channels", "tech", "wrapped", "compare"];
 
 function currentRoute() {
   const [view, arg] = location.hash.replace(/^#\/?/, "").split("/");
@@ -754,18 +825,21 @@ function updateControls(view) {
   $("#wrapped-year").hidden = view !== "wrapped";
   $("#user").hidden = view === "compare" || !multiUser;
   document.querySelector('#nav a[data-view="compare"]').hidden = !multiUser;
+  document.querySelector('#nav a[data-view="channels"]').hidden = !state.meta?.channels;
   $("#export").href = `api/export.csv?${rangeParams()}`;
   document.querySelectorAll("#nav a").forEach((a) =>
-    a.classList.toggle("on", a.dataset.view === view || (DETAIL_VIEWS.includes(view) && a.dataset.view === "dashboard")));
+    a.classList.toggle("on", a.dataset.view === view ||
+      (DETAIL_VIEWS.includes(view) && a.dataset.view === (view === "channel" && state.meta?.channels ? "channels" : "dashboard"))));
 }
 
 async function refresh() {
   const { view, arg } = currentRoute();
   const shown = DETAIL_VIEWS.includes(view) ? "detail" : view;
-  ["dashboard", "detail", "tech", "wrapped", "compare"].forEach((v) => ($(`#view-${v}`).hidden = v !== shown));
+  ["dashboard", "detail", "channels", "tech", "wrapped", "compare"].forEach((v) => ($(`#view-${v}`).hidden = v !== shown));
   updateControls(view);
   try {
     if (DETAIL_VIEWS.includes(view)) await loadDetail(view, arg);
+    else if (view === "channels") await loadChannels();
     else if (view === "tech") await loadTech();
     else if (view === "wrapped") await loadWrapped();
     else if (view === "compare") await loadCompare();

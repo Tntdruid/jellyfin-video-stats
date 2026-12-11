@@ -10,6 +10,7 @@ Statistics group videos by items.series_id and show items.series_name; both are 
 so the rest of the add-on needs no joins. All functions take a connection and expect the caller to hold
 db._lock (or to be setting up the database).
 """
+import difflib
 import json
 import sqlite3
 from typing import Optional, Tuple
@@ -29,7 +30,15 @@ CREATE TABLE IF NOT EXISTS channel_aliases (
     alias      TEXT PRIMARY KEY,
     channel_id TEXT NOT NULL
 );
+
+-- pairs someone said are different channels, so they are not suggested again (a < b)
+CREATE TABLE IF NOT EXISTS channel_not_same (
+    a TEXT NOT NULL,
+    b TEXT NOT NULL,
+    PRIMARY KEY (a, b)
+);
 """
+
 
 class ChannelError(ValueError):
     pass
@@ -112,6 +121,7 @@ def merge(conn: sqlite3.Connection, source: str, target: str) -> None:
     conn.execute("UPDATE channel_aliases SET channel_id = ? WHERE channel_id = ?", [target, source])
     conn.execute("UPDATE items SET series_id = ? WHERE type = 'Video' AND series_id = ?", [target, source])
     conn.execute("DELETE FROM channels WHERE channel_id = ?", [source])
+    conn.execute("DELETE FROM channel_not_same WHERE a = ? OR b = ?", [source, source])
     if src["youtube_id"] and not dst["youtube_id"]:
         conn.execute("UPDATE channels SET youtube_id = ? WHERE channel_id = ?", [src["youtube_id"], target])
     _sync_items(conn, target)
@@ -129,3 +139,53 @@ def listing(conn: sqlite3.Connection) -> list:
         d["aliases"] = [a for a in json.loads(d["aliases"]) if a != key(d["name"])]
         out.append(d)
     return out
+
+
+def _compact(name: str) -> str:
+    return "".join(ch for ch in key(name) if ch.isalnum())
+
+
+def similar(a: str, b: str) -> Optional[str]:
+    """Why two channel names look like the same channel, or None.
+
+    One name inside the other ("colinfurze" / "2 Much ColinFurze") or nearly the same letters ("CMsports" /
+    "CM4sports"). Short names are left out, they match too much by chance.
+    """
+    ca, cb = _compact(a), _compact(b)
+    if min(len(ca), len(cb)) < 5 or ca == cb:
+        return None
+    if ca in cb or cb in ca:
+        return "det ene navn står i det andet"
+    if difflib.SequenceMatcher(None, ca, cb).ratio() >= 0.85:
+        return "næsten samme navn"
+    return None
+
+
+def not_same(conn: sqlite3.Connection, one: str, other: str) -> None:
+    """Remember that two channels are different, so they are never suggested as a pair again."""
+    if one == other:
+        raise ChannelError("En kanal kan ikke være forskellig fra sig selv")
+    _get(conn, one), _get(conn, other)
+    conn.execute("INSERT OR IGNORE INTO channel_not_same (a, b) VALUES (?, ?)", sorted([one, other]))
+
+
+def suggestions(conn: sqlite3.Connection, rows: list, limit: int = 20) -> list:
+    """Pairs of channels that are probably the same, the bigger one first so it is the natural merge target.
+
+    rows: dicts with id, name, videos and youtube_id. Two channels with different YouTube ids are never paired,
+    and nor are pairs someone marked as different (not_same).
+    """
+    out = []
+    dismissed = {(r["a"], r["b"]) for r in conn.execute("SELECT a, b FROM channel_not_same")}
+    rows = sorted(rows, key=lambda r: -r["videos"])[:500]
+    for i, a in enumerate(rows):
+        for b in rows[i + 1:]:
+            if a.get("youtube_id") and b.get("youtube_id") and a["youtube_id"] != b["youtube_id"]:
+                continue
+            if tuple(sorted([a["id"], b["id"]])) in dismissed:
+                continue
+            why = similar(a["name"], b["name"])
+            if why:
+                out.append({"keep": {"id": a["id"], "name": a["name"], "videos": a["videos"]},
+                            "merge": {"id": b["id"], "name": b["name"], "videos": b["videos"]}, "reason": why})
+    return out[:limit]
