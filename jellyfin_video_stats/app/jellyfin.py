@@ -1,4 +1,5 @@
 import hashlib
+import re
 import time
 from typing import Optional
 
@@ -11,7 +12,6 @@ VIDEO_TYPES = ("Movie", "Episode", "Video")
 PEOPLE_TYPES = ("Actor", "Director")
 MAX_PEOPLE = 25
 ITEM_FIELDS = "Genres,Studios,People,ProductionYear,OfficialRating,CommunityRating,ParentId,Path"
-LIBRARY_TYPES = ("CollectionFolder", "UserRootFolder", "AggregateFolder")
 
 
 class JellyfinClient:
@@ -111,7 +111,7 @@ def to_item(item: dict) -> dict:
     """series_id/series_name hold the series for an episode and the channel for a video."""
     ticks = item.get("RunTimeTicks") or 0
     video = item.get("Type") == "Video"
-    return {
+    return with_channel_id({
         "item_id": item["Id"],
         "type": item.get("Type"),
         "name": item.get("Name") or "Ukendt",
@@ -127,7 +127,7 @@ def to_item(item: dict) -> dict:
         "community_rating": item.get("CommunityRating"),
         "duration": ticks / TICKS_PER_SECOND if ticks else None,
         "fetched_at": int(time.time()),
-    }
+    })
 
 
 def merge_series(episode: dict, series: dict) -> dict:
@@ -165,29 +165,55 @@ def as_video(item: dict, raw: dict, folders) -> dict:
         item["type"] = "Video"
         studio = next((s["Name"] for s in raw.get("Studios") or [] if s.get("Name")), None)
         item["series_name"] = item["series_name"] or studio
+        item["series_id"] = None
+        with_channel_id(item)
     return item
 
 
-def set_channel(video: dict, raw: dict, parent: Optional[dict]) -> dict:
-    """Group a video under a channel when Jellyfin didn't name one.
+YTDLP_ID_SUFFIX = re.compile(r"\s*\[[A-Za-z0-9_-]{6,}\]\s*$")  # yt-dlp folder names: "Channel [UCxxxxxxxx]"
+YOUTUBE_CHANNEL = re.compile(r"\[(UC[A-Za-z0-9_-]{22})\]")
 
-    yt-dlp/ytdl-sub write the channel as <studio> in the video's .nfo, which Jellyfin reads into Studios, so that
-    is the most precise source. Without it the parent folder is the best guess (downloaders tend to make one
-    folder per channel), and the library itself is the last resort.
+
+def channel_name(name: Optional[str]) -> Optional[str]:
+    if not name:
+        return None
+    name = " ".join(YTDLP_ID_SUFFIX.sub("", name).split())
+    return name or None
+
+
+def channel_id(name: str) -> str:
+    """The same channel name always gives the same id, whichever source it was read from.
+
+    The name can come from a channel plugin, the .nfo's <studio>, the video's folder or the library, and Jellyfin
+    may only know the studio some time after the file arrives. Ids from those sources differ for the same
+    channel, so grouping by them split one channel in two; grouping by the (normalised) name does not.
     """
-    if video["series_id"]:
-        return video
-    studio = next((s for s in raw.get("Studios") or [] if s.get("Name")), None)
-    if studio:
-        name = studio["Name"].strip()
-        # Jellyfin's own studio id when it has one, so the id stays stable; otherwise one derived from the name
-        sid = studio.get("Id") if (studio.get("Id") or "").isalnum() else None
-        video["series_id"] = sid or "studio" + hashlib.md5(name.lower().encode("utf-8")).hexdigest()
-        video["series_name"] = name
-    elif parent and parent.get("Type") not in LIBRARY_TYPES and parent.get("Name"):
-        video["series_id"], video["series_name"] = parent["Id"], parent["Name"]
-    elif parent and parent.get("Name"):
-        video["series_id"], video["series_name"] = parent["Id"], parent["Name"]
+    return "channel" + hashlib.md5(channel_name(name).casefold().encode("utf-8")).hexdigest()
+
+
+def set_channel(video: dict, raw: dict, parent: Optional[dict]) -> dict:
+    """Group a video under a channel.
+
+    A channel plugin names it directly. Otherwise yt-dlp/ytdl-sub write the channel as <studio> in the video's
+    .nfo, which Jellyfin reads into Studios. Without it the parent folder is the best guess (downloaders tend to
+    make one folder per channel), and the library itself is the last resort.
+    """
+    if not video.get("series_name"):
+        studio = next((s["Name"] for s in raw.get("Studios") or [] if s.get("Name")), None)
+        if studio:
+            video["series_name"] = studio
+        elif parent and parent.get("Name"):
+            video["series_name"] = parent["Name"]  # its folder, or failing that its library
+    m = YOUTUBE_CHANNEL.search((parent or {}).get("Name") or "")
+    if m:  # yt-dlp folder "Name [UCxxxx]": YouTube's own id survives the channel renaming itself
+        video["channel_youtube_id"] = m.group(1)
+    return with_channel_id(video)
+
+
+def with_channel_id(video: dict) -> dict:
+    name = channel_name(video.get("series_name"))
+    if video.get("type") == "Video" and name:
+        video["series_name"], video["series_id"] = name, channel_id(name)
     return video
 
 

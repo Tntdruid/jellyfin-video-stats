@@ -2,6 +2,18 @@
 
 🇬🇧 English first, 🇩🇰 dansk nedenunder i hver version.
 
+## 0.5.0
+
+🇬🇧
+- Fixed: a channel could show up twice (e.g. "The Proper People") when some of its videos were grouped by folder and others by `<studio>`, because Jellyfin only knew the studio some time after the file arrived. The same channel name now always means the same channel, whatever it was read from; existing data is fixed on start.
+- Channels are stored in their own table with every name they are known by. Case and yt-dlp's `[UC…]` suffix on folder names don't matter, and YouTube's channel id, when a folder name holds it, keeps a channel together if it renames itself.
+- Channel pages can rename a channel and merge it into another (e.g. "CM4sports" into "CMsports"). Later videos under any of its names land in the right place. This also works for channels with nothing watched in the selected period.
+
+🇩🇰
+- Rettet: en kanal kunne stå to gange (fx "The Proper People"), når nogle af dens videoer blev grupperet efter mappen og andre efter `<studio>`, fordi Jellyfin først kendte studiet et stykke tid efter, at filen kom. Det samme kanalnavn er nu altid den samme kanal, uanset hvor det blev læst fra. Eksisterende data rettes ved start.
+- Kanaler gemmes i deres egen tabel med alle de navne, de er set under. Store og små bogstaver og yt-dlp's `[UC…]`-endelse på mappenavne er ligegyldige, og YouTubes kanal-id holder sammen på en kanal, der skifter navn, når mappenavnet indeholder det.
+- På kanalsiden kan en kanal omdøbes og slås sammen med en anden (fx "CM4sports" med "CMsports"). Senere videoer under alle dens navne havner det rigtige sted. Det virker også for kanaler uden afspilninger i den valgte periode.
+
 ## 0.4.0
 
 🇬🇧

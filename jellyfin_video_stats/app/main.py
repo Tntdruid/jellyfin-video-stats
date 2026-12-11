@@ -9,7 +9,9 @@ from typing import Optional
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
+import channels
 import db
 import ha
 import images
@@ -179,6 +181,36 @@ def tech(start: Optional[int] = None, end: Optional[int] = None, user: Optional[
 @app.get("/api/recent")
 def recent(start: Optional[int] = None, end: Optional[int] = None, user: Optional[str] = None):
     return stats.recent(scope(start, end, user))
+
+
+@app.get("/api/channels")
+def channel_list():
+    with db._lock:
+        return [c for c in channels.listing(db.connect()) if c["videos"]]
+
+
+class ChannelChange(BaseModel):
+    name: Optional[str] = None
+    into: Optional[str] = None
+
+
+def _channel_change(fn, *args):
+    try:
+        db.channel_action(fn, *args)
+    except channels.ChannelError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.post("/api/channels/{channel_id}/rename")
+def channel_rename(channel_id: str, body: ChannelChange):
+    return _channel_change(channels.rename, channel_id, body.name or "")
+
+
+@app.post("/api/channels/{channel_id}/merge")
+def channel_merge(channel_id: str, body: ChannelChange):
+    """Fold this channel into body.into."""
+    return _channel_change(channels.merge, channel_id, body.into or "")
 
 
 @app.get("/api/progress")

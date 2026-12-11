@@ -3,6 +3,7 @@ import sqlite3
 import threading
 from typing import Optional
 
+import channels
 from config import DB_DIR
 
 SCHEMA = """
@@ -106,13 +107,32 @@ def connect() -> sqlite3.Connection:
         _conn = sqlite3.connect(DB_DIR / DB_NAME, check_same_thread=False)
         _conn.row_factory = sqlite3.Row
         _conn.execute("PRAGMA journal_mode=WAL")
-        _conn.executescript(SCHEMA)
+        _conn.executescript(SCHEMA + channels.SCHEMA)
         for table, column, kind in MIGRATIONS:
             existing = {r["name"] for r in _conn.execute(f"PRAGMA table_info({table})")}
             if column not in existing:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        # before 0.4.1 a channel could be split over ids from different sources; this also fills the channel
+        # table for databases from before it existed
+        channels.regroup(_conn)
         _conn.commit()
     return _conn
+
+
+def regroup_channels(conn: sqlite3.Connection) -> int:
+    return channels.regroup(conn)
+
+
+def channel_action(fn, *args):
+    """Run a channels.rename/merge under the lock, in one transaction."""
+    with _lock:
+        conn = connect()
+        try:
+            fn(conn, *args)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
 
 
 def get_meta(key: str) -> Optional[str]:
@@ -148,11 +168,15 @@ def _value(col: str, v):
 
 def upsert_item(it: dict) -> None:
     updates = ", ".join(f"{c}=excluded.{c}" for c in ITEM_COLS[1:])
-    execute(
-        f"""INSERT INTO items ({",".join(ITEM_COLS)}) VALUES ({",".join("?" * len(ITEM_COLS))})
-            ON CONFLICT(item_id) DO UPDATE SET {updates}""",
-        [_value(c, it.get(c)) for c in ITEM_COLS],
-    )
+    with _lock:
+        conn = connect()
+        channels.assign(conn, it)  # videos: the channel's id and display name, from the channel table
+        conn.execute(
+            f"""INSERT INTO items ({",".join(ITEM_COLS)}) VALUES ({",".join("?" * len(ITEM_COLS))})
+                ON CONFLICT(item_id) DO UPDATE SET {updates}""",
+            [_value(c, it.get(c)) for c in ITEM_COLS],
+        )
+        conn.commit()
 
 
 PLAY_COLS = ["item_id", "user_id", "user_name", "client", "device", "started_at", "ended_at", "watched", "duration",

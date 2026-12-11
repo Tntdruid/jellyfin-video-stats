@@ -164,7 +164,15 @@ def _header(kind: str, key: str) -> dict:
     if kind == "channel":
         rows = db.query("SELECT MAX(series_name) AS name, MAX(item_id) AS video FROM items WHERE series_id = ?", [key])
         r = rows[0] if rows else {}
-        return {"name": r.get("name") or key, "image_id": key, "fallback_image_id": r.get("video")}
+        info = db.query("""SELECT c.youtube_id, c.renamed,
+                                  (SELECT json_group_array(alias) FROM channel_aliases a WHERE a.channel_id = c.channel_id)
+                                  AS aliases
+                           FROM channels c WHERE c.channel_id = ?""", [key])
+        c = info[0] if info else {}
+        own = (r.get("name") or "").casefold()
+        return {"name": r.get("name") or key, "image_id": key, "fallback_image_id": r.get("video"),
+                "youtube_id": c.get("youtube_id"), "channel_known": bool(c),
+                "aliases": [a for a in json.loads(c.get("aliases") or "[]") if a != own]}
     if kind == "series":
         rows = db.query(
             """SELECT MAX(series_name) AS name, MIN(year) AS year, MAX(official_rating) AS official_rating,

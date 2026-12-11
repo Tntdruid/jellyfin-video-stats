@@ -38,6 +38,18 @@
    <div id="view-detail" class="view" hidden>
     <a href="#/" class="back" onclick="if (history.length > 1) { history.back(); return false; }">← Tilbage</a>
     <section class="hero" id="detail-hero"></section>
+    <section class="card channel-tools" id="channel-tools" hidden>
+      <div class="card-head"><h2>Kanalen</h2><span class="hint" id="channel-aliases"></span></div>
+      <div class="tool-row">
+        <label>Omdøb <input id="channel-name" type="text" maxlength="120"></label>
+        <button class="btn" id="channel-rename">Gem navn</button>
+      </div>
+      <div class="tool-row">
+        <label>Slå sammen med <select id="channel-merge-into"></select></label>
+        <button class="btn" id="channel-merge">Slå sammen</button>
+      </div>
+      <div class="hint" id="channel-msg"></div>
+    </section>
     <section class="kpis" id="detail-kpis"></section>
     <section class="card" id="detail-progress" hidden></section>
     <div class="grid two">

@@ -138,6 +138,15 @@ Videoer grupperes efter **kanal**. Du får så "Top kanaler" og "Top videoer" p�
 
 Plakater, thumbnails og portrætter gemmes lokalt i mappen `images/` ved siden af databasen, første gang de bruges. Det sker allerede, når noget bliver afspillet. Hvis en film, serie eller video senere slettes fra Jellyfin, vises billedet stadig i statistikken. Billederne hentes igen efter 30 dage, så ændret artwork bliver opdateret, men den gamle kopi beholdes, hvis Jellyfin ikke længere har billedet. Mappen kommer med i Home Assistants backups. Den fylder typisk 20–40 KB pr. billede.
 
+### Kanaler: omdøb og slå sammen
+
+Hver kanal gemmes én gang med alle de navne, den er set under. Det samme navn giver altid samme kanal, uanset om navnet kom fra `<studio>`, mappen eller et kanal-plugin. Store og små bogstaver er ligegyldige, og yt-dlp's id-endelse på mappenavne (`[UCxxxx]`) fjernes. Står YouTubes kanal-id i mappenavnet, bruges det også, så en kanal, der skifter navn på YouTube, forbliver én kanal.
+
+På en kanals side kan du:
+
+- **Omdøbe** kanalen. Nye videoer under det gamle navn havner stadig samme sted.
+- **Slå den sammen** med en anden kanal, fx hvis den samme kanal står som både "CMsports" og "CM4sports". Videoer og navne flyttes til den valgte kanal, og fremtidige videoer under begge navne tæller med der. Det kan ikke fortrydes med et klik, men du kan omdøbe bagefter.
+
 ## Flere brugere
 
 Når du åbner Videostatistik, viser siden automatisk **din egen** statistik. Det sker, hvis dit brugernavn eller visningsnavn i Home Assistant er det samme som dit brugernavn i Jellyfin (store og små bogstaver er ligegyldige). I brugermenuen står der "(dig)" ved dig, og du kan altid skifte til "Alle brugere", en anden bruger eller fanen Sammenlign.

@@ -16,7 +16,7 @@ import importer
 import main
 import progress
 from config import Settings
-from jellyfin import in_video_folder, set_channel, to_item
+from jellyfin import as_video, channel_id, in_video_folder, set_channel, to_item
 
 T = 10_000_000
 
@@ -32,7 +32,7 @@ ENDPOINTS = [
     "top?kind=series", "top?kind=movies", "top?kind=people", "top?kind=channels", "top?kind=videos",
     "genres", "heatmap", "tech", "recent", "insights", "progress", "progress?user=u2", "compare", "wrapped",
     "detail?kind=series&key=ser0&start=0", "detail?kind=movie&key=mov2&start=0",
-    "detail?kind=person&key=Ida%20Lund&start=0", "detail?kind=channel&key=chan0&start=0", "export.csv",
+    "detail?kind=person&key=Ida%20Lund&start=0", f"detail?kind=channel&key={channel_id('Kodehjørnet')}&start=0", "export.csv",
 ]
 
 
@@ -148,6 +148,40 @@ def test_channel_sources_in_order():
     assert channel({**base, "Studios": [{"Name": "Studio"}]}, folder) == "Studio"
     assert channel(base, folder) == "Mappe"
     assert channel(base, library) == "YouTube"
+
+
+def test_same_channel_name_is_one_channel_whatever_the_source():
+    """Regression: videos fetched before Jellyfin had read the .nfo were grouped by folder, later ones by
+    <studio>, and "The Proper People" showed up as two channels."""
+    folder = {"Id": "f9", "Type": "Folder", "Name": "The Proper People [UCabc12345]"}
+    library = {"Id": "lib", "Type": "CollectionFolder", "Name": "YouTube"}
+    no_studio = {"Id": "v1", "Type": "Video", "Name": "a", "RunTimeTicks": 1}
+    with_studio = {**no_studio, "Id": "v2", "Studios": [{"Name": "The Proper People", "Id": "st1"}]}
+    other_case = {**no_studio, "Id": "v3", "Studios": [{"Name": "the  proper people"}]}
+    movie_in_yt = {"Id": "v4", "Type": "Movie", "Name": "b", "RunTimeTicks": 1,
+                   "Path": "/mnt/Youtube/The Proper People/b.webm", "Studios": [{"Name": "The Proper People"}]}
+    ids = {
+        set_channel(to_item(no_studio), no_studio, folder)["series_id"],
+        set_channel(to_item(with_studio), with_studio, library)["series_id"],
+        set_channel(to_item(other_case), other_case, library)["series_id"],
+        as_video(to_item(movie_in_yt), movie_in_yt, ["Youtube"])["series_id"],
+    }
+    assert len(ids) == 1
+    assert set_channel(to_item(no_studio), no_studio, folder)["series_name"] == "The Proper People"
+    assert set_channel(to_item(no_studio), no_studio, library)["series_id"] not in ids  # another channel
+
+
+def test_existing_split_channels_are_merged_on_start():
+    # rows as a database from before 0.4.1 has them: one channel under two ids
+    for item_id, sid in (("tsplit1", "folder123"), ("tsplit2", "st456")):
+        db.execute("INSERT INTO items (item_id, type, name, series_id, series_name) VALUES (?, 'Video', ?, ?, 'Kiun B')",
+                   [item_id, item_id, sid])
+    with db._lock:
+        assert db.regroup_channels(db.connect()) == 2
+        assert db.regroup_channels(db.connect()) == 0  # nothing left to do
+        db.connect().commit()
+    rows = db.query("SELECT DISTINCT series_id FROM items WHERE item_id IN ('tsplit1', 'tsplit2')")
+    assert len(rows) == 1 and rows[0]["series_id"] == channel_id("Kiun B")
 
 
 def test_video_folder_matching():
@@ -367,3 +401,56 @@ def test_home_assistant_api_calls():
                                         f"/core/api/events/{ha.EVENT}"]
     assert all(s[2] == "Bearer tok" for s in seen)
     assert b'"state":"5"' in seen[0][3].replace(b" ", b"")
+
+
+# --- channel table --------------------------------------------------------------
+
+def _video(item_id, channel, youtube_id=None):
+    it = {"item_id": item_id, "type": "Video", "name": item_id, "series_name": channel, "genres": [], "studios": [],
+          "people": []}
+    if youtube_id:
+        it["channel_youtube_id"] = youtube_id
+    db.upsert_item(it)
+    return db.query("SELECT series_id, series_name FROM items WHERE item_id = ?", [item_id])[0]
+
+
+def test_merged_channel_catches_later_videos_under_either_name(client):
+    a = _video("tm1", "Jim's Garage")
+    b = _video("tm2", "Jims Garage")
+    assert a["series_id"] != b["series_id"]
+    r = client.post(f"/api/channels/{b['series_id']}/merge", json={"into": a["series_id"]})
+    assert r.status_code == 200, r.text
+    assert _video("tm2", "Jims Garage") == a  # the old item, fetched again
+    assert _video("tm3", "JIMS GARAGE") == a  # a new video under the merged-away name
+    names = {c["name"]: c for c in client.get("/api/channels").json()}
+    assert names["Jim's Garage"]["videos"] == 3 and "jims garage" in names["Jim's Garage"]["aliases"]
+
+
+def test_renamed_channel_keeps_its_name_for_new_videos(client):
+    old = _video("tr1", "Old Name Channel")
+    assert client.post(f"/api/channels/{old['series_id']}/rename", json={"name": "Nyt Navn"}).status_code == 200
+    assert _video("tr2", "Old Name Channel") == {"series_id": old["series_id"], "series_name": "Nyt Navn"}
+    assert db.query("SELECT series_name FROM items WHERE item_id = 'tr1'")[0]["series_name"] == "Nyt Navn"
+    d = client.get(f"/api/detail?kind=channel&key={old['series_id']}&start=0")  # no plays: 404 is fine
+    assert d.status_code in (200, 404)
+
+
+def test_rename_to_another_channels_name_is_refused(client):
+    a, b = _video("tx1", "Kanal Alfa"), _video("tx2", "Kanal Beta")
+    r = client.post(f"/api/channels/{b['series_id']}/rename", json={"name": "kanal alfa"})
+    assert r.status_code == 400 and "Slå dem sammen" in r.json()["detail"]
+    assert client.post(f"/api/channels/{a['series_id']}/merge", json={"into": a["series_id"]}).status_code == 400
+    assert client.post("/api/channels/nope/merge", json={"into": a["series_id"]}).status_code == 400
+
+
+def test_youtube_id_keeps_a_renamed_channel_together():
+    first = _video("ty1", "Gammelt YT-navn", "UC" + "a" * 22)
+    later = _video("ty2", "Helt Nyt YT-navn", "UC" + "a" * 22)
+    assert first == later
+
+
+def test_youtube_id_is_read_from_the_folder_name():
+    raw = {"Id": "v", "Type": "Video", "Name": "x", "RunTimeTicks": 1}
+    folder = {"Id": "f", "Type": "Folder", "Name": "Some Channel [UC" + "b" * 22 + "]"}
+    v = set_channel(to_item(raw), raw, folder)
+    assert v["channel_youtube_id"] == "UC" + "b" * 22 and v["series_name"] == "Some Channel"

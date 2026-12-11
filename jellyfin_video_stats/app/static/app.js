@@ -484,6 +484,53 @@ async function pollImport() {
   refresh();
 }
 
+// --- channel tools: rename and merge --------------------------------------------
+
+// Looked up from the channel list, not from the statistics, so a channel can be fixed even when nothing of it
+// was watched in the selected period.
+async function renderChannelTools(kind, key) {
+  const el = $("#channel-tools");
+  state.channel = null;  // never act on the channel of a page shown before
+  el.hidden = true;
+  if (kind !== "channel") return;
+  const list = await (await fetch("api/channels")).json();
+  const c = list.find((x) => x.id === key);
+  if (!c || currentRoute().arg !== key) return;
+  state.channel = key;
+  el.hidden = false;
+  $("#channel-name").value = c.name;
+  $("#channel-msg").textContent = "";
+  $("#channel-aliases").textContent = c.aliases.length ? `også kendt som: ${c.aliases.join(", ")}` : "";
+  $("#channel-merge-into").innerHTML = `<option value="">Vælg kanal…</option>` + list
+    .filter((x) => x.id !== key)
+    .map((x) => `<option value="${esc(x.id)}">${esc(x.name)} (${fmt(x.videos)} ${x.videos === 1 ? "video" : "videoer"})</option>`)
+    .join("");
+}
+
+async function channelChange(action, body) {
+  if (!state.channel) return false;
+  const r = await fetch(`api/channels/${encodeURIComponent(state.channel)}/${action}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    $("#channel-msg").textContent = (await r.json().catch(() => ({}))).detail || "Det lykkedes ikke";
+    return false;
+  }
+  return true;
+}
+
+$("#channel-rename").addEventListener("click", async () => {
+  if (await channelChange("rename", { name: $("#channel-name").value })) refresh();
+});
+
+$("#channel-merge").addEventListener("click", async () => {
+  const sel = $("#channel-merge-into");
+  if (!sel.value) return;
+  const target = sel.options[sel.selectedIndex].text.replace(/ \(\d+ videoe?r?\)$/, "");
+  if (!confirm(`Slå "${$("#channel-name").value}" sammen med "${target}"? Videoerne og navnene flyttes til "${target}".`)) return;
+  if (await channelChange("merge", { into: sel.value })) location.hash = channelLink(sel.value);
+});
+
 // --- detail pages ---------------------------------------------------------------
 
 const longDate = (t) => new Date(t * 1000).toLocaleDateString("da-DK", { day: "numeric", month: "long", year: "numeric" });
@@ -498,6 +545,7 @@ const KIND_TEXT = {
 
 async function loadDetail(kind, key) {
   let a;
+  renderChannelTools(kind, key);
   try {
     a = await api("detail", { kind, key });
   } catch {
@@ -520,6 +568,7 @@ async function loadDetail(kind, key) {
       <h2>${esc(a.name)}</h2>
       ${facts ? `<div class="sub">${facts}</div>` : ""}
       ${a.first ? `<div class="sub">Første gang set ${longDate(a.first)}</div>` : ""}
+      ${a.youtube_id ? `<div class="sub links"><a href="https://www.youtube.com/channel/${esc(a.youtube_id)}" target="_blank" rel="noopener">Kanalen på YouTube ↗</a></div>` : ""}
       <div class="chips">${a.genres.map((g) => `<span class="chip">${esc(g.name)}</span>`).join("")}</div>
     </div>`;
 
